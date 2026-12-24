@@ -1,0 +1,61 @@
+name: Registry install
+
+# Fresh install of a published version from crates.io into a new laravel/rust app,
+# with an empty CARGO_HOME (no cache, no local copy), then the app test.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version on crates.io
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: laravel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:password@127.0.0.1:5432/laravel
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - name: New app, crate from crates.io
+        run: |
+          export CARGO_HOME="$RUNNER_TEMP/cargo-home"
+          mkdir -p "$CARGO_HOME"
+          git clone --depth 1 --branch 0.x https://github.com/laravel/rust "$RUNNER_TEMP/app"
+          cp ci/consumer/dumps.rs "$RUNNER_TEMP/app/src/routes/dumps.rs"
+          cp ci/consumer/dumps_test.rs "$RUNNER_TEMP/app/tests/dump_server.rs"
+          cd "$RUNNER_TEMP/app"
+          cargo add "laravel-dump-server@=$VERSION"
+          python3 - <<'PY'
+          import pathlib
+          m = pathlib.Path("src/routes/mod.rs"); m.write_text(m.read_text() + "\npub mod dumps;\n")
+          a = pathlib.Path("src/routes/api.rs"); s = a.read_text()
+          a.write_text(s.replace("pub fn routes(route: &mut Router) {", "pub fn routes(route: &mut Router) {\n    crate::routes::dumps::routes(route);", 1))
+          p = pathlib.Path("src/app.rs"); s = p.read_text()
+          p.write_text(s.replace("Application::configure()", "Application::configure()\n        .with_providers(|providers| {\n            providers.add(laravel_dump_server::DumpServerServiceProvider);\n        })", 1))
+          PY
+          cargo tree -i laravel-dump-server --depth 0 | tee tree.txt
+          grep -q "laravel-dump-server v$VERSION\b" tree.txt
+          if grep -q 'path = ' Cargo.toml; then grep -n 'laravel-dump-server' Cargo.toml; fi
+          cargo test --test dump_server
