@@ -1,0 +1,31 @@
+# laravel-dump-server
+
+> Rust crate that adds dump!/dd!/dump_json!/dumper! to Laravel Rust (laravel-rust 0.5) apps and streams the dumps to a dump server (`cargo run -- dump-server`): coloured terminal, HTML file, JSON lines, or a live browser viewer (SSE) with search, filters and editor links. Request context, file:line, labels, colours, timings, optional SQL query feed with laravel-query-detector findings, and test helpers. Community port of beyondcode/laravel-dump-server (MIT). Not affiliated with Laravel, Beyond Code or Symfony.
+
+Install: `cargo add laravel-dump-server` (no database needed). Query feed: `-F sqlite`, `-F postgres` or `-F mysql`. Rust 1.99+.
+
+## Setup
+
+- Register in `src/app.rs`: `providers.add(laravel_dump_server::DumpServerServiceProvider)`. It configures the client, appends the `DumpContext` global middleware (request method/path/id) and registers the `dump-server` command.
+- Run `cargo run -- dump-server [--web] [--format cli|html|json] [--output FILE] [--only KINDS] [--label TEXT] [--grep TEXT] [--editor vscode]`.
+- Protocol: newline-delimited JSON `Dump` objects over TCP, default 127.0.0.1:9912. Viewer default 127.0.0.1:9913 (`/`, `/events`, `/dumps.json`).
+
+## API
+
+- `dump!(x)` / `dump!(a, b)`: `{:#?}` dump, returns the value(s) like `dbg!`. `dump!()` sends "reached".
+- `dump_json!(x)`: any `Serialize`, sent as a JSON tree; returns the value.
+- `dd!(x)`: dump, flush (500 ms max), panic `dd() at file:line`.
+- `dumper!().label(..).color(Color::Red).kind(..)` then `.debug(&x)`, `.json(&x)`, `.message(text)`, `.measure(label, future).await`.
+- `scope(source, name, future)`: group dumps of jobs/commands. `capture(future) -> (output, Vec<Dump>)`, `assert_no_dumps(future)`.
+- `Server::bind(addr)`, `.subscribe()`, `.recent()`, `.serve_viewer(addr, editor)`; `Printer::new(Format, Filter, writer)`; `Settings`, `configure`, `flush`.
+- `Kind`: dump, json, message, measure, query, finding, die.
+
+## Environment
+
+- `DUMP_SERVER_ENABLED` (default APP_DEBUG; without the provider: debug builds), `DUMP_SERVER_HOST` (127.0.0.1), `DUMP_SERVER_PORT` (9912), `DUMP_SERVER_FALLBACK` (stderr|none), `DUMP_SERVER_VIEWER_PORT` (9913), `DUMP_SERVER_EDITOR`, `DUMP_SERVER_QUERIES` (true), `DUMP_SERVER_FINDINGS` (true).
+
+## Notes
+
+- Sending never blocks the request: a background thread writes to the server; unreachable servers are retried every 500 ms.
+- Context is per Tokio task; `tokio::spawn`ed work needs `scope`.
+- Docs: https://docs.rs/laravel-dump-server · Repo: https://github.com/amjadiqbal/laravel-dump-server
